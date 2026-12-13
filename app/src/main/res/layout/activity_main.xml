@@ -14,6 +14,7 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent" />
 
+        <!-- soft dark fade so status bar icons stay readable -->
         <View
             android:layout_width="match_parent"
             android:layout_height="120dp"
@@ -86,7 +87,6 @@
                         android:layout_height="match_parent"
                         android:layout_weight="1"
                         android:background="@null"
-                        android:completionThreshold="1"
                         android:hint="Search a department or building"
                         android:imeOptions="actionDone"
                         android:inputType="text"
@@ -100,23 +100,6 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
         </LinearLayout>
-
-        <!-- recenter button (right side) -->
-        <TextView
-            android:id="@+id/btnRecenter"
-            android:layout_width="52dp"
-            android:layout_height="52dp"
-            android:layout_gravity="end|center_vertical"
-            android:layout_marginEnd="12dp"
-            android:background="@drawable/bg_circle_glass_strong"
-            android:clickable="true"
-            android:contentDescription="My location"
-            android:elevation="8dp"
-            android:focusable="true"
-            android:gravity="center"
-            android:text="◎"
-            android:textColor="#FFFFFF"
-            android:textSize="22sp" />
 
         <!-- bottom navigation card -->
         <com.google.android.material.card.MaterialCardView
@@ -192,24 +175,10 @@
                         android:textSize="16sp"
                         android:textStyle="bold" />
                 </LinearLayout>
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnStart"
-                    android:layout_width="match_parent"
-                    android:layout_height="52dp"
-                    android:layout_marginTop="12dp"
-                    android:text="▶  Start"
-                    android:textAllCaps="false"
-                    android:textColor="#FFFFFF"
-                    android:textSize="16sp"
-                    android:textStyle="bold"
-                    android:visibility="gone"
-                    app:backgroundTint="@color/app_primary"
-                    app:cornerRadius="18dp" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- edge tab: tap or drag from the left edge to open the building panel -->
+        <!-- little tab on the left edge: tap it, or drag from the edge, to open the building panel -->
         <TextView
             android:id="@+id/btnBuildings"
             android:layout_width="34dp"
@@ -226,7 +195,7 @@
 
     </FrameLayout>
 
-    <!-- left side panel: building details -->
+    <!-- left side panel: building details (drag from the left edge) -->
     <LinearLayout
         android:id="@+id/drawerPanel"
         android:layout_width="300dp"
@@ -241,7 +210,16 @@
             android:id="@+id/drawerHeader"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:background="@drawable/bg_header">
+            android:background="@drawable/bg_header"
+            android:clipChildren="true">
+
+            <View
+                android:layout_width="150dp"
+                android:layout_height="150dp"
+                android:layout_gravity="top|end"
+                android:layout_marginTop="-50dp"
+                android:layout_marginEnd="-40dp"
+                android:background="@drawable/bg_circle_glass" />
 
             <LinearLayout
                 android:layout_width="match_parent"

@@ -73,7 +73,7 @@ public class CampusData {
         int p_bend_4 = graph.addNode("Bend 4", 12.9081039, 77.5663270);
         int p_bend_5 = graph.addNode("Bend 5", 12.9082578, 77.5663728);
         int p_bend_6 = graph.addNode("Bend 6", 12.9082532, 77.5665524);
-        int p_junction_7 = graph.addNode("Junction 7", 12.9080376, 77.5666879);
+        int p_junction_7 = graph.addNode("Junction 7", 12.9080359, 77.5666888);
         int p_bend_7 = graph.addNode("Bend 7", 12.9080789, 77.5668159);
         int p_bend_8 = graph.addNode("Bend 8", 12.9081806, 77.5669238);
         int p_bend_9 = graph.addNode("Bend 9", 12.9083541, 77.5669492);
@@ -96,7 +96,7 @@ public class CampusData {
         int p_bend_17 = graph.addNode("Bend 17", 12.9077856, 77.5667137);
         int p_bend_18 = graph.addNode("Bend 18", 12.9070822, 77.5663907);
         int p_bend_19 = graph.addNode("Bend 19", 12.9071994, 77.5669767);
-        int p_junction_18 = graph.addNode("Junction 18", 12.9079693, 77.5656873);
+        int p_junction_18 = graph.addNode("Junction 18", 12.9079626, 77.5656856);
         int p_bend_20 = graph.addNode("Bend 20", 12.9084620, 77.5663578);
         int p_bend_22 = graph.addNode("Bend 22", 12.9067329, 77.5669762);
         int p_point_42 = graph.addNode("Point 42", 12.9074695, 77.5669757);
@@ -107,6 +107,8 @@ public class CampusData {
         int p_point_47 = graph.addNode("Point 47", 12.9085478, 77.5661648);
         int p_point_48 = graph.addNode("Point 48", 12.9076531, 77.5671837);
         int p_point_49 = graph.addNode("Point 49", 12.9093918, 77.5673870);
+        int p_point_51 = graph.addNode("Point 51", 12.9077779, 77.5660502);
+        int p_point_52 = graph.addNode("Point 52", 12.9079790, 77.5658583);
 
         graph.connect(p_junction_1, p_library_junction);
         graph.connect(p_library_junction, p_bend_1);
@@ -159,6 +161,10 @@ public class CampusData {
         graph.connect(p_point_48, p_junction_14);
         graph.connect(p_junction_1, p_point_49);
         graph.connect(p_point_49, p_junction_10);
+        graph.connect(p_bend_13, p_point_51);
+        graph.connect(p_point_51, p_junction_cse_5);
+        graph.connect(p_junction_cse_5, p_point_52);
+        graph.connect(p_point_52, p_junction_18);
         return graph;
     }
 

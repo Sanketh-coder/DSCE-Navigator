@@ -1,30 +1,36 @@
 package com.example.dscenavigator;
 
-
-import android.graphics.Bitmap;
-import android.graphics.Canvas;
-import android.graphics.Paint;
-import android.graphics.drawable.BitmapDrawable;
 import android.Manifest;
 import android.content.Context;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.drawable.GradientDrawable;
+import android.graphics.Paint;
+import android.graphics.drawable.BitmapDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.TextUtils;
 import android.view.View;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.ArrayAdapter;
 import android.widget.AutoCompleteTextView;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import androidx.activity.OnBackPressedCallback;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.graphics.Insets;
+import androidx.core.view.GravityCompat;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.drawerlayout.widget.DrawerLayout;
 
 import org.osmdroid.config.Configuration;
-import org.osmdroid.tileprovider.tilesource.TileSourceFactory;
+import org.osmdroid.tileprovider.tilesource.XYTileSource;
 import org.osmdroid.util.GeoPoint;
 import org.osmdroid.views.CustomZoomButtonsController;
 import org.osmdroid.views.MapView;
@@ -61,6 +67,13 @@ public class MainActivity extends AppCompatActivity {
     private Place selectedPlace;
     private CampusBuildings.Building selectedBuilding;
     private String selectedLabel = "";
+    private String highlightDept = null;
+
+    // Side panel (building details)
+    private DrawerLayout drawer;
+    private TextView drawerBadge, drawerTitle, drawerSub, drawerBack;
+    private LinearLayout drawerContent;
+    private View btnNavigate;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable updater = new Runnable() {
@@ -78,8 +91,7 @@ public class MainActivity extends AppCompatActivity {
         // osmdroid setup (must come before setContentView)
         Configuration.getInstance().load(getApplicationContext(),
                 getSharedPreferences("osmdroid", MODE_PRIVATE));
-        Configuration.getInstance().setUserAgentValue(
-                "DSCENavigator/1.0 (college lab project; patilmohan8111@gmail.com)");
+        Configuration.getInstance().setUserAgentValue("DSCENavigator/1.0 (college lab project)");
         File base = new File(getCacheDir(), "osmdroid_new");
         Configuration.getInstance().setOsmdroidBasePath(base);
         Configuration.getInstance().setOsmdroidTileCache(new File(base, "tiles"));
@@ -92,7 +104,15 @@ public class MainActivity extends AppCompatActivity {
 
         // Map
         map = findViewById(R.id.map);
-        map.setTileSource(TileSourceFactory.OpenTopo);
+        map.setTileSource(new XYTileSource(
+                "OsmFranceHot", 0, 19, 256, ".png",
+                new String[]{
+                        "https://a.tile.openstreetmap.fr/hot/",
+                        "https://b.tile.openstreetmap.fr/hot/",
+                        "https://c.tile.openstreetmap.fr/hot/"
+                },
+                "© OpenStreetMap contributors, Tiles: Humanitarian OSM Team"));
+        map.setTilesScaledToDpi(true);
         map.setMultiTouchControls(true);
         map.getZoomController().setVisibility(CustomZoomButtonsController.Visibility.NEVER);
         map.getController().setZoom(18.0);
@@ -106,6 +126,7 @@ public class MainActivity extends AppCompatActivity {
 
         places.addAll(CampusData.getPlaces());
         addPlaceMarkers();
+        setupDrawer();
 
         // Live location
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
@@ -128,9 +149,8 @@ public class MainActivity extends AppCompatActivity {
 
     // ---------- Markers ----------
 
-    // Red dot + name label for every place (Step 3 will replace this with numbered pins)
     // Numbered pins for buildings, orange dots for other places, plus the
-// highlight ring and label that follow the selected place
+    // highlight ring and label that follow the selected place
     private void addPlaceMarkers() {
         // 1. Orange dots: places that are NOT part of a numbered building
         for (Place p : places) {
@@ -149,7 +169,7 @@ public class MainActivity extends AppCompatActivity {
             map.getOverlays().add(dot);
         }
 
-        // 2. Highlight ring and label (hidden until something is selected)
+        // 2. Highlight ring (hidden until something is selected)
         selectedHalo = new Marker(map);
         selectedHalo.setIcon(bubble("", Color.parseColor("#667C3AED"), 52));
         selectedHalo.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER);
@@ -170,6 +190,7 @@ public class MainActivity extends AppCompatActivity {
             pin.setInfoWindow(null);
             pin.setOnMarkerClickListener((marker, mapView) -> {
                 chooseDestination(b, b.title, b.anchor());
+                drawer.openDrawer(GravityCompat.START); // same as the 3D map
                 return true;
             });
             map.getOverlays().add(pin);
@@ -229,6 +250,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void setupSearch() {
         AutoCompleteTextView searchBox = findViewById(R.id.searchBox);
+        searchBox.setThreshold(1);
 
         // Building names, department aliases, building numbers and departments
         List<String> names = new ArrayList<>();
@@ -309,10 +331,25 @@ public class MainActivity extends AppCompatActivity {
         selectedPlace = found;
         selectedLabel = label;
 
+        // Is the label a department inside the building? Then highlight it in the panel
+        highlightDept = null;
+        if (b != null) {
+            for (String dept : b.depts) {
+                if (dept.equalsIgnoreCase(label)) {
+                    highlightDept = dept;
+                }
+            }
+            showBuildingDetail(b, highlightDept);
+        } else {
+            showBuildingList();
+        }
+
         if (found == null) {
+            // On the key map, but it has no GPS position yet
             infoText.setText(label + " (Bldg " + b.no + "): not placed on the map yet");
             routeLine.setPoints(new ArrayList<>());
-            map.invalidate();
+            hideSelected();
+            drawer.openDrawer(GravityCompat.START);
             return;
         }
 
@@ -337,10 +374,12 @@ public class MainActivity extends AppCompatActivity {
         selectedPlace = null;
         selectedBuilding = null;
         selectedLabel = "";
+        highlightDept = null;
         hideSelected();
         routeLine.setPoints(new ArrayList<>());
         map.invalidate();
         infoText.setText("Search or tap a place");
+        showBuildingList();
         AutoCompleteTextView box = findViewById(R.id.searchBox);
         box.setText("", false);
     }
@@ -427,6 +466,133 @@ public class MainActivity extends AppCompatActivity {
             int minutes = (int) Math.max(1, Math.ceil(meters / 84.0)); // about 5 km/h
             infoText.setText(displayName() + ": " + distance + " | " + minutes + " min walk");
         }
+    }
+
+    // ---------- Side panel: buildings and their departments (same as the 3D map) ----------
+
+    private void setupDrawer() {
+        drawer = findViewById(R.id.drawerLayout);
+        drawerBadge = findViewById(R.id.drawerBadge);
+        drawerTitle = findViewById(R.id.drawerTitle);
+        drawerSub = findViewById(R.id.drawerSub);
+        drawerBack = findViewById(R.id.drawerBack);
+        drawerContent = findViewById(R.id.drawerContent);
+        btnNavigate = findViewById(R.id.btnNavigate);
+
+        // Keep the map visible behind the panel
+        drawer.setScrimColor(Color.TRANSPARENT);
+
+        // Keep the panel header clear of the status bar
+        View header = findViewById(R.id.drawerHeader);
+        ViewCompat.setOnApplyWindowInsetsListener(header, (v, insets) -> {
+            Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
+            v.setPadding(v.getPaddingLeft(), bars.top, v.getPaddingRight(), v.getPaddingBottom());
+            return insets;
+        });
+
+        findViewById(R.id.btnBuildings).setOnClickListener(v -> drawer.openDrawer(GravityCompat.START));
+        findViewById(R.id.btnInfo).setOnClickListener(v -> drawer.openDrawer(GravityCompat.START));
+        drawerBack.setOnClickListener(v -> showBuildingList());
+        btnNavigate.setOnClickListener(v -> {
+            drawer.closeDrawer(GravityCompat.START);
+            if (selectedPlace != null) {
+                map.getController().animateTo(
+                        new GeoPoint(selectedPlace.lat, selectedPlace.lon));
+                updateRoute();
+            }
+        });
+
+        // Back button closes the panel first
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (drawer.isDrawerOpen(GravityCompat.START)) {
+                    drawer.closeDrawer(GravityCompat.START);
+                } else {
+                    setEnabled(false);
+                    getOnBackPressedDispatcher().onBackPressed();
+                }
+            }
+        });
+
+        showBuildingList();
+    }
+
+    private boolean isMapped(CampusBuildings.Building b) {
+        return b.anchor() != null && findPlace(b.anchor()) != null;
+    }
+
+    // All buildings, in number order, with what is inside each one
+    private void showBuildingList() {
+        drawerBadge.setText("🏢");
+        drawerTitle.setText("Campus Buildings");
+        drawerSub.setText(CampusBuildings.all().size() + " buildings  •  tap one for details");
+        drawerBack.setVisibility(View.GONE);
+        btnNavigate.setVisibility(View.GONE);
+        drawerContent.removeAllViews();
+
+        for (CampusBuildings.Building b : CampusBuildings.all()) {
+            View row = getLayoutInflater().inflate(R.layout.item_building_row, drawerContent, false);
+            ((TextView) row.findViewById(R.id.rowNumber)).setText(String.valueOf(b.no));
+            ((TextView) row.findViewById(R.id.rowTitle)).setText(b.title);
+            ((TextView) row.findViewById(R.id.rowSub)).setText(
+                    b.depts.length == 0 ? "Nothing listed yet" : TextUtils.join(", ", b.depts));
+            row.setOnClickListener(v -> chooseDestination(b, b.title, b.anchor()));
+            drawerContent.addView(row);
+        }
+    }
+
+    // One building: its number and everything inside it
+    private void showBuildingDetail(CampusBuildings.Building b, String dept) {
+        drawerBadge.setText(String.valueOf(b.no));
+        drawerTitle.setText(b.title);
+        int n = b.depts.length;
+        drawerSub.setText(n + (n == 1 ? " place inside" : " places inside"));
+        drawerBack.setVisibility(View.VISIBLE);
+        btnNavigate.setVisibility(isMapped(b) ? View.VISIBLE : View.GONE);
+        drawerContent.removeAllViews();
+
+        addSection("INSIDE THIS BUILDING");
+        if (n == 0) {
+            addInfoLine("Nothing listed yet", "");
+        }
+        for (String name : b.depts) {
+            TextView row = (TextView) getLayoutInflater()
+                    .inflate(R.layout.item_dept_row, drawerContent, false);
+            boolean match = name.equals(dept);
+            row.setText((match ? "📍  " : "•  ") + name);
+            if (match) {
+                row.setBackgroundResource(R.drawable.bg_icon_blue);
+                row.setTypeface(row.getTypeface(), android.graphics.Typeface.BOLD);
+            }
+            row.setOnClickListener(v -> chooseDestination(b, name, CampusBuildings.placeForDept(name, b)));
+            drawerContent.addView(row);
+        }
+
+        if (!isMapped(b)) {
+            addSection("NOTE");
+            addInfoLine("Not placed on the map yet", "");
+        }
+        if (!b.info.isEmpty()) {
+            addSection("MORE");
+            addInfoLine(b.info, "");
+        }
+    }
+
+    private void addSection(String title) {
+        TextView t = (TextView) getLayoutInflater()
+                .inflate(R.layout.item_section_title, drawerContent, false);
+        t.setText(title);
+        drawerContent.addView(t);
+    }
+
+    private void addInfoLine(String label, String value) {
+        TextView t = (TextView) getLayoutInflater()
+                .inflate(R.layout.item_dept_row, drawerContent, false);
+        t.setText(value.isEmpty() ? label : label + ":  " + value);
+        t.setClickable(false);
+        t.setFocusable(false);
+        drawerContent.addView(t);
     }
 
     // ---------- Location ----------

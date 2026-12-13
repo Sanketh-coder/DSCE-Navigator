@@ -618,6 +618,7 @@ public class Campus3DActivity extends AppCompatActivity {
 
     private void setupSearch() {
         AutoCompleteTextView searchBox = findViewById(R.id.searchBox);
+        searchBox.setThreshold(1);
 
         // Building names plus the department names inside buildings
         List<String> names = new ArrayList<>();
