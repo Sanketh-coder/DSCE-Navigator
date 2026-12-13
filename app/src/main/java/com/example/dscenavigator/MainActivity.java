@@ -1,12 +1,20 @@
 package com.example.dscenavigator;
 
+
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.drawable.BitmapDrawable;
 import android.Manifest;
+import android.content.Context;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.View;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.ArrayAdapter;
 import android.widget.AutoCompleteTextView;
 import android.widget.TextView;
@@ -30,18 +38,29 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 
-import android.content.Intent;
-
 public class MainActivity extends AppCompatActivity {
 
     private MapView map;
     private MyLocationNewOverlay myLocationOverlay;
-    private final List<Place> places = new ArrayList<>();
-    private final CampusGraph graph = CampusData.buildGraph();
-    private final HashMap<String, String> viaOf = new HashMap<>();
-    private Place selectedPlace;
     private Polyline routeLine;
-    private TextView distanceText;
+    private TextView infoText;
+
+    // Highlight ring and name label for the selected place
+    private Marker selectedHalo;
+    private Marker selectedLabelMarker;
+
+    private final List<Place> places = new ArrayList<>();
+
+    // Same walkway network and route rules as the 3D map
+    private final CampusGraph graph = CampusData.buildGraph();
+    private final HashMap<String, String> viaOf = CampusData.getViaRules();
+    private final HashMap<String, double[]> backGateOf = CampusData.getBackGates();
+    private final HashMap<String, String> aliasOf = CampusData.getAliases();
+
+    // Current selection
+    private Place selectedPlace;
+    private CampusBuildings.Building selectedBuilding;
+    private String selectedLabel = "";
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable updater = new Runnable() {
@@ -67,86 +86,26 @@ public class MainActivity extends AppCompatActivity {
 
         setContentView(R.layout.activity_main);
 
-        distanceText = findViewById(R.id.distanceText);
+        findViewById(R.id.btnBack).setOnClickListener(v -> finish());
+        findViewById(R.id.btnClear).setOnClickListener(v -> clearSelection());
+        infoText = findViewById(R.id.infoText);
 
         // Map
         map = findViewById(R.id.map);
         map.setTileSource(TileSourceFactory.OpenTopo);
         map.setMultiTouchControls(true);
-        map.getZoomController().setVisibility(
-                CustomZoomButtonsController.Visibility.ALWAYS);
+        map.getZoomController().setVisibility(CustomZoomButtonsController.Visibility.NEVER);
         map.getController().setZoom(18.0);
         map.getController().setCenter(new GeoPoint(12.909473, 77.566848));
 
-
-
-        // Gray path lines, only for checking new points. Set to true to see them.
-        boolean showPaths = false;
-        if (showPaths) {
-            for (int a = 0; a < graph.size(); a++) {
-                for (int b : graph.getNeighbors(a)) {
-                    if (a < b) {
-                        Polyline seg = new Polyline();
-                        seg.getOutlinePaint().setColor(Color.GRAY);
-                        seg.getOutlinePaint().setStrokeWidth(5f);
-                        List<GeoPoint> pts = new ArrayList<>();
-                        pts.add(graph.getPoint(a));
-                        pts.add(graph.getPoint(b));
-                        seg.setPoints(pts);
-                        map.getOverlays().add(seg);
-                    }
-                }
-            }
-        }
-
         // Route line
         routeLine = new Polyline();
-        routeLine.getOutlinePaint().setColor(Color.BLUE);
-        routeLine.getOutlinePaint().setStrokeWidth(8f);
+        routeLine.getOutlinePaint().setColor(Color.parseColor("#7C3AED"));
+        routeLine.getOutlinePaint().setStrokeWidth(10f);
         map.getOverlays().add(routeLine);
 
-        // Places (buildings) and special route rules now live in CampusData
         places.addAll(CampusData.getPlaces());
-        viaOf.putAll(CampusData.getViaRules());
-
-        // Dots and name labels
-        int dotSize = (int) (18 * getResources().getDisplayMetrics().density);
-
-        for (Place p : places) {
-            GradientDrawable dot = new GradientDrawable();
-            dot.setShape(GradientDrawable.OVAL);
-            dot.setColor(Color.parseColor("#D32F2F"));
-            dot.setStroke(3, Color.WHITE);
-            dot.setSize(dotSize, dotSize);
-
-            Marker m = new Marker(map);
-            m.setPosition(new GeoPoint(p.lat, p.lon));
-            m.setTitle(p.name);
-            m.setSnippet(p.details);
-            m.setIcon(dot);
-            m.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER);
-            m.setOnMarkerClickListener((marker, mapView) -> {
-                onPlaceTapped(p, marker);
-                return true;
-            });
-
-            // Name label shown under the dot
-            Marker label = new Marker(map);
-            label.setPosition(new GeoPoint(p.lat, p.lon));
-            label.setTextIcon(p.name);
-            label.setTextLabelFontSize(24);
-            label.setTextLabelBackgroundColor(Color.argb(200, 255, 255, 255));
-            label.setTextLabelForegroundColor(Color.BLACK);
-            label.setAnchor(Marker.ANCHOR_CENTER, -0.9f);
-            label.setInfoWindow(null);
-            label.setOnMarkerClickListener((marker, mapView) -> {
-                onPlaceTapped(p, m);
-                return true;
-            });
-
-            map.getOverlays().add(label);
-            map.getOverlays().add(m);
-        }
+        addPlaceMarkers();
 
         // Live location
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
@@ -158,88 +117,268 @@ public class MainActivity extends AppCompatActivity {
                             Manifest.permission.ACCESS_COARSE_LOCATION}, 1);
         }
 
-        // Search box
-        AutoCompleteTextView searchBox = findViewById(R.id.searchBox);
-
-        List<String> names = new ArrayList<>();
-        for (Place p : places) {
-            names.add(p.name);
-        }
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
-                android.R.layout.simple_dropdown_item_1line, names);
-        searchBox.setAdapter(adapter);
-
-        searchBox.setOnItemClickListener((parent, view, position, id) -> {
-            String chosen = (String) parent.getItemAtPosition(position);
-            for (Place p : places) {
-                if (p.name.equals(chosen)) {
-                    selectedPlace = p;
-                    break;
-                }
-            }
-            if (selectedPlace != null) {
-                if (myLocationOverlay != null) {
-                    myLocationOverlay.disableFollowLocation();
-                }
-                map.getController().animateTo(
-                        new GeoPoint(selectedPlace.lat, selectedPlace.lon));
-                updateRoute();
-            }
-        });
+        setupSearch();
 
         // If another screen sent a place name, select it
         String wanted = getIntent().getStringExtra("place_name");
         if (wanted != null) {
-            for (Place p : places) {
-                if (p.name.equals(wanted)) {
-                    selectedPlace = p;
-                    if (myLocationOverlay != null) {            // NEW
-                        myLocationOverlay.disableFollowLocation(); // NEW
-                    }                                           // NEW
-                    map.getController().setCenter(new GeoPoint(p.lat, p.lon));
-                    break;
-                }
+            selectByName(wanted);
+        }
+    }
+
+    // ---------- Markers ----------
+
+    // Red dot + name label for every place (Step 3 will replace this with numbered pins)
+    // Numbered pins for buildings, orange dots for other places, plus the
+// highlight ring and label that follow the selected place
+    private void addPlaceMarkers() {
+        // 1. Orange dots: places that are NOT part of a numbered building
+        for (Place p : places) {
+            if (CampusBuildings.forPlaceName(p.name) != null) {
+                continue;
+            }
+            Marker dot = new Marker(map);
+            dot.setPosition(new GeoPoint(p.lat, p.lon));
+            dot.setIcon(bubble("", Color.parseColor("#F97316"), 22));
+            dot.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER);
+            dot.setInfoWindow(null);
+            dot.setOnMarkerClickListener((marker, mapView) -> {
+                selectByName(p.name);
+                return true;
+            });
+            map.getOverlays().add(dot);
+        }
+
+        // 2. Highlight ring and label (hidden until something is selected)
+        selectedHalo = new Marker(map);
+        selectedHalo.setIcon(bubble("", Color.parseColor("#667C3AED"), 52));
+        selectedHalo.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER);
+        selectedHalo.setInfoWindow(null);
+        selectedHalo.setEnabled(false);
+        map.getOverlays().add(selectedHalo);
+
+        // 3. Numbered building pins (drawn above the ring)
+        for (CampusBuildings.Building b : CampusBuildings.all()) {
+            Place anchor = findPlace(b.anchor());
+            if (anchor == null) {
+                continue;
+            }
+            Marker pin = new Marker(map);
+            pin.setPosition(new GeoPoint(anchor.lat, anchor.lon));
+            pin.setIcon(bubble(String.valueOf(b.no), Color.parseColor("#4338CA"), 30));
+            pin.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER);
+            pin.setInfoWindow(null);
+            pin.setOnMarkerClickListener((marker, mapView) -> {
+                chooseDestination(b, b.title, b.anchor());
+                return true;
+            });
+            map.getOverlays().add(pin);
+        }
+
+        // 4. Label above the selected place
+        selectedLabelMarker = new Marker(map);
+        selectedLabelMarker.setTextLabelFontSize(30);
+        selectedLabelMarker.setTextLabelBackgroundColor(Color.argb(230, 255, 255, 255));
+        selectedLabelMarker.setTextLabelForegroundColor(Color.parseColor("#3730A3"));
+        selectedLabelMarker.setAnchor(Marker.ANCHOR_CENTER, 1.9f);
+        selectedLabelMarker.setInfoWindow(null);
+        selectedLabelMarker.setEnabled(false);
+        map.getOverlays().add(selectedLabelMarker);
+    }
+
+    // Round pin with an optional number in the middle
+    private BitmapDrawable bubble(String text, int color, int dp) {
+        float density = getResources().getDisplayMetrics().density;
+        int size = (int) (dp * density);
+        Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(bmp);
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        paint.setColor(Color.WHITE);
+        c.drawCircle(size / 2f, size / 2f, size / 2f, paint);
+        paint.setColor(color);
+        c.drawCircle(size / 2f, size / 2f, size / 2f - 2 * density, paint);
+        if (!text.isEmpty()) {
+            paint.setColor(Color.WHITE);
+            paint.setTextAlign(Paint.Align.CENTER);
+            paint.setFakeBoldText(true);
+            paint.setTextSize(size * 0.48f);
+            float y = size / 2f - (paint.descent() + paint.ascent()) / 2f;
+            c.drawText(text, size / 2f, y, paint);
+        }
+        return new BitmapDrawable(getResources(), bmp);
+    }
+
+    // Moves the ring and label to the chosen place
+    private void showSelected(Place p, String label) {
+        GeoPoint pos = new GeoPoint(p.lat, p.lon);
+        selectedHalo.setPosition(pos);
+        selectedHalo.setEnabled(true);
+        selectedLabelMarker.setPosition(pos);
+        selectedLabelMarker.setTextIcon(label);
+        selectedLabelMarker.setEnabled(true);
+        map.invalidate();
+    }
+
+    private void hideSelected() {
+        selectedHalo.setEnabled(false);
+        selectedLabelMarker.setEnabled(false);
+        map.invalidate();
+    }
+
+    // ---------- Search and selecting a place (same logic as the 3D map) ----------
+
+    private void setupSearch() {
+        AutoCompleteTextView searchBox = findViewById(R.id.searchBox);
+
+        // Building names, department aliases, building numbers and departments
+        List<String> names = new ArrayList<>();
+        for (Place p : places) {
+            names.add(p.name);
+        }
+        for (String alias : aliasOf.keySet()) {
+            if (!names.contains(alias)) {
+                names.add(alias);
+            }
+        }
+        for (String n : CampusBuildings.searchNames()) {
+            if (!names.contains(n)) {
+                names.add(n);
             }
         }
 
+        searchBox.setAdapter(new ArrayAdapter<>(this,
+                android.R.layout.simple_dropdown_item_1line, names));
+
+        searchBox.setOnItemClickListener((parent, view, position, id) -> {
+            String chosen = (String) parent.getItemAtPosition(position);
+            selectByName(chosen);
+            searchBox.clearFocus();
+            InputMethodManager imm =
+                    (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            imm.hideSoftInputFromWindow(searchBox.getWindowToken(), 0);
+        });
     }
 
-    private void onPlaceTapped(Place p, Marker dotMarker) {
-        selectedPlace = p;
+    // Works out which building / place a name means, then selects it.
+    // The name can be a department, a building number, a building name or a place.
+    private void selectByName(String name) {
+        String label = name;
+        String placeName;
+        CampusBuildings.Building b = CampusBuildings.forDept(name);
+        int number = CampusBuildings.parseBuildingNumber(name);
+
+        if (b != null) {
+            placeName = CampusBuildings.placeForDept(name, b);
+        } else if (number > 0 && CampusBuildings.byNumber(number) != null) {
+            b = CampusBuildings.byNumber(number);
+            label = b.title;
+            placeName = b.anchor();
+        } else if (CampusBuildings.forTitle(name) != null) {
+            b = CampusBuildings.forTitle(name);
+            label = b.title;
+            placeName = b.anchor();
+        } else {
+            placeName = aliasOf.containsKey(name) ? aliasOf.get(name) : name;
+            b = CampusBuildings.forPlaceName(placeName);
+        }
+        chooseDestination(b, label, placeName);
+    }
+
+    private Place findPlace(String name) {
+        if (name == null) {
+            return null;
+        }
+        for (Place p : places) {
+            if (p.name.equals(name)) {
+                return p;
+            }
+        }
+        return null;
+    }
+
+    private void chooseDestination(CampusBuildings.Building b, String label, String placeName) {
+        Place found = findPlace(placeName);
+        if (found == null && b != null) {
+            found = findPlace(b.anchor());
+        }
+        if (found == null && b == null) {
+            return; // nothing we know about
+        }
+
+        selectedBuilding = b;
+        selectedPlace = found;
+        selectedLabel = label;
+
+        if (found == null) {
+            infoText.setText(label + " (Bldg " + b.no + "): not placed on the map yet");
+            routeLine.setPoints(new ArrayList<>());
+            map.invalidate();
+            return;
+        }
+
         if (myLocationOverlay != null) {
             myLocationOverlay.disableFollowLocation();
         }
-        dotMarker.showInfoWindow();
+        infoText.setText(displayName());
+        showSelected(found, label);
+        map.getController().animateTo(new GeoPoint(found.lat, found.lon));
         updateRoute();
     }
 
+    private String displayName() {
+        String base = selectedLabel.isEmpty() ? selectedPlace.name : selectedLabel;
+        if (selectedBuilding != null) {
+            return base + " (Bldg " + selectedBuilding.no + ")";
+        }
+        return base;
+    }
 
+    private void clearSelection() {
+        selectedPlace = null;
+        selectedBuilding = null;
+        selectedLabel = "";
+        hideSelected();
+        routeLine.setPoints(new ArrayList<>());
+        map.invalidate();
+        infoText.setText("Search or tap a place");
+        AutoCompleteTextView box = findViewById(R.id.searchBox);
+        box.setText("", false);
+    }
+
+    // ---------- Route (same rules as the 3D map) ----------
 
     private void updateRoute() {
         if (selectedPlace == null) {
             return;
         }
         if (myLocationOverlay == null) {
-            distanceText.setText("Allow location to see the distance");
+            infoText.setText(displayName() + "\nAllow location to see the route");
             return;
         }
         GeoPoint me = myLocationOverlay.getMyLocation();
         if (me == null) {
-            distanceText.setText("Waiting for your location...");
+            infoText.setText(displayName() + ": finding your location...\nKeep GPS on and wait a few seconds");
             return;
         }
 
         GeoPoint dest = new GeoPoint(selectedPlace.lat, selectedPlace.lon);
 
-        // Joint building: go through the other building first
+        // Joint building: go through the other building first (for example AIML via CSE)
         GeoPoint via = null;
         String viaName = viaOf.get(selectedPlace.name);
         if (viaName != null) {
-            for (Place p : places) {
-                if (p.name.equals(viaName)) {
-                    via = new GeoPoint(p.lat, p.lon);
-                    break;
-                }
+            Place viaPlace = findPlace(viaName);
+            if (viaPlace != null) {
+                via = new GeoPoint(viaPlace.lat, viaPlace.lon);
+            }
+        }
+
+        // A building with a back gate: use it when the user is closer to it
+        double[] gate = backGateOf.get(selectedPlace.name);
+        if (gate != null && via != null) {
+            GeoPoint backGate = new GeoPoint(gate[0], gate[1]);
+            if (me.distanceToAsDouble(backGate) < me.distanceToAsDouble(via)) {
+                via = backGate;
             }
         }
         GeoPoint pathEnd = (via != null) ? via : dest;
@@ -251,7 +390,7 @@ public class MainActivity extends AppCompatActivity {
         if (nodePath.isEmpty()) {
             routeLine.setPoints(new ArrayList<>());
             map.invalidate();
-            distanceText.setText("No walkway connection found to " + selectedPlace.name);
+            infoText.setText("No walkway connection found to " + displayName());
             return;
         }
 
@@ -265,6 +404,12 @@ public class MainActivity extends AppCompatActivity {
         }
         points.add(dest);
 
+        // Drop path points we have already passed
+        while (points.size() > 3 && points.get(0).distanceToAsDouble(points.get(2))
+                < points.get(1).distanceToAsDouble(points.get(2))) {
+            points.remove(1);
+        }
+
         routeLine.setPoints(points);
         map.invalidate();
 
@@ -273,13 +418,18 @@ public class MainActivity extends AppCompatActivity {
             meters += points.get(i).distanceToAsDouble(points.get(i + 1));
         }
 
-        if (meters < 1000) {
-            distanceText.setText(selectedPlace.name + ": " + Math.round(meters) + " m");
+        if (meters < 15) {
+            infoText.setText("You have arrived at " + displayName());
         } else {
-            distanceText.setText(selectedPlace.name + ": "
-                    + String.format("%.2f", meters / 1000) + " km");
+            String distance = (meters < 1000)
+                    ? Math.round(meters) + " m"
+                    : String.format("%.2f km", meters / 1000);
+            int minutes = (int) Math.max(1, Math.ceil(meters / 84.0)); // about 5 km/h
+            infoText.setText(displayName() + ": " + distance + " | " + minutes + " min walk");
         }
     }
+
+    // ---------- Location ----------
 
     private void enableLocation() {
         myLocationOverlay = new MyLocationNewOverlay(new GpsMyLocationProvider(this), map);
